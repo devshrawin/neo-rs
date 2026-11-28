@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="drag" data-tauri-drag-region></div>
+    <div class="brand" data-tauri-drag-region>
+      <svg class="brand-mark" viewBox="64 64 896 896" aria-hidden="true">
+        <defs>
+          <linearGradient id="bgm" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#7B6CFF"/><stop offset="1" stop-color="#3A2BB5"/>
+          </linearGradient>
+        </defs>
+        <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bgm)"/>
+        <g fill="#fff">
+          <rect x="262" y="442" width="76" height="140" rx="38"/>
+          <rect x="386" y="342" width="76" height="340" rx="38"/>
+          <rect x="510" y="262" width="76" height="500" rx="38"/>
+          <rect x="634" y="382" width="76" height="260" rx="38"/>
+        </g>
+        <circle cx="796" cy="512" r="40" fill="#FFB547"/>
+      </svg>
+      <span class="brand-name">neo</span>
+    </div>
+
+    <section class="recorder" id="recorder">
+      <div class="rec-idle">
+        <div class="segmented" role="radiogroup" aria-label="What are you recording?">
+          <button role="radio" data-mode="meeting" aria-checked="true">Call</button>
+          <button role="radio" data-mode="room" aria-checked="false">In person</button>
+        </div>
+        <p class="rec-hint" id="rec-hint">Your mic and the other side of the call</p>
+        <button class="rec-button" id="rec-start">
+          <span class="rec-dot"></span><span>Start recording</span>
+        </button>
+      </div>
+      <div class="rec-live">
+        <div class="rec-top">
+          <span class="pulse"></span>
+          <span class="rec-label" id="rec-label">Recording</span>
+          <span class="rec-time" id="rec-time">00:00</span>
+        </div>
+        <div class="meters" id="meters"></div>
+        <button class="rec-stop" id="rec-stop">Stop</button>
+      </div>
+    </section>
+    <p class="rec-error" id="rec-error" hidden></p>
+
+    <nav class="nav">
+      <button class="nav-item" data-view="ask" id="nav-ask">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.2 13.2 17 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        Ask
+      </button>
+      <div class="nav-label">Days</div>
+      <ul class="days" id="days"></ul>
+    </nav>
+
+    <footer class="sidebar-foot">
+      <div class="worker" id="worker">
+        <span class="worker-icon"></span>
+        <span class="worker-text" id="worker-text">Up to date</span>
+      </div>
+      <div class="worker-bar" id="worker-bar" hidden><span></span></div>
+      <button class="nav-item" data-view="settings" id="nav-settings">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 12.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16.4 11.6l1.2.9-1.6 2.8-1.4-.5a6.3 6.3 0 0 1-1.6.9l-.2 1.5H9.6l-.3-1.5a6.3 6.3 0 0 1-1.5-.9l-1.5.5-1.6-2.8 1.2-.9a6.4 6.4 0 0 1 0-1.8l-1.2-.9 1.6-2.8 1.5.5c.4-.4.9-.7 1.5-.9l.3-1.5h3.2l.2 1.5c.6.2 1.1.5 1.6.9l1.4-.5 1.6 2.8-1.2.9a6.4 6.4 0 0 1 0 1.8Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        Settings
+      </button>
+    </footer>
+  </aside>
+
+  <main class="main">
+    <div class="drag" data-tauri-drag-region></div>
+
+    <!-- Day -->
+    <section class="view" id="view-day" hidden>
+      <header class="view-head">
+        <div>
+          <h1 id="day-title">Today</h1>
+          <p class="sub" id="day-sub"></p>
+        </div>
+        <button class="btn" id="digest-btn">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          Daily brief
+        </button>
+      </header>
+      <div class="banner" id="llm-banner" hidden>
+        <strong>Summaries are waiting for an AI model.</strong>
+        <span id="llm-banner-text">Transcripts are saved. Connect a model in Settings to get titles, summaries and action items.</span>
+        <button class="link" data-goto="settings">Open Settings</button>
+      </div>
+      <div class="digest" id="digest" hidden>
+        <div class="digest-head">
+          <h2>Daily brief</h2>
+          <button class="icon-btn" id="digest-close" aria-label="Close brief">×</button>
+        </div>
+        <div class="digest-body prose" id="digest-body"></div>
+      </div>
+      <div class="cards" id="cards"></div>
+    </section>
+
+    <!-- Ask -->
+    <section class="view" id="view-ask" hidden>
+      <header class="view-head">
+        <div>
+          <h1>Ask your memory</h1>
+          <p class="sub">Anything that was said in a call or a conversation.</p>
+        </div>
+      </header>
+      <form class="ask" id="ask-form" autocomplete="off">
+        <input id="ask-input" type="text" placeholder="What did the client say about pricing?" aria-label="Question">
+        <button class="btn primary" type="submit" id="ask-go">Ask</button>
+      </form>
+      <div class="chips" id="ask-chips">
+        <button class="chip">What are my open action items?</button>
+        <button class="chip">Who promised to send something?</button>
+        <button class="chip">What was decided this week?</button>
+      </div>
+      <div class="answer" id="answer" hidden>
+        <div class="answer-body prose" id="answer-body"></div>
+        <div class="sources" id="sources"></div>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="view" id="view-settings" hidden>
+      <header class="view-head">
+        <div>
+          <h1>Settings</h1>
+          <p class="sub">Saved on this computer only.</p>
+        </div>
+      </header>
+      <form id="settings-form" class="settings" autocomplete="off">
+        <div class="group">
+          <h2>AI for summaries and answers</h2>
+          <p class="help">Neo sends transcript text, never audio, to this model.</p>
+          <div class="presets" role="radiogroup" aria-label="AI provider">
+            <button type="button" class="preset" data-preset="ollama">
+              <strong>On this computer</strong><span>Ollama. Private, slower.</span>
+            </button>
+            <button type="button" class="preset" data-preset="groq">
+              <strong>Groq</strong><span>Free and fast. Text leaves your computer.</span>
+            </button>
+            <button type="button" class="preset" data-preset="custom">
+              <strong>Other</strong><span>Any OpenAI-compatible API.</span>
+            </button>
+          </div>
+          <label>Server address<input name="llm_base" type="text" spellcheck="false"></label>
+          <label>Model<input name="llm_model" type="text" spellcheck="false"></label>
+          <label>API key<input name="llm_key" type="password" spellcheck="false" id="key-input"></label>
+          <p class="help" id="preset-help"></p>
+        </div>
+        <div class="group">
+          <h2>Speech recognition</h2>
+          <p class="help">Runs on this computer. Audio is deleted after it is transcribed.</p>
+          <label>Accuracy
+            <select name="whisper_model">
+              <option value="base">Fast (base, 150 MB)</option>
+              <option value="small">Balanced (small, 490 MB)</option>
+              <option value="medium">Most accurate (medium, 1.5 GB, slow)</option>
+            </select>
+          </label>
+          <label>Language
+            <select name="whisper_language">
+              <option value="">Detect automatically</option>
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+              <option value="ml">Malayalam</option>
+              <option value="ta">Tamil</option>
+              <option value="te">Telugu</option>
+              <option value="mr">Marathi</option>
+              <option value="bn">Bengali</option>
+            </select>
+          </label>
+          <label>New conversation after a pause of
+            <select name="idle_minutes">
+              <option value="3">3 minutes</option>
+              <option value="5">5 minutes</option>
+              <option value="10">10 minutes</option>
+              <option value="15">15 minutes</option>
+            </select>
+          </label>
+        </div>
+        <div class="group">
+          <h2>Storage</h2>
+          <p class="help mono" id="data-dir"></p>
+          <button type="button" class="btn" id="open-folder">Show in folder</button>
+        </div>
+        <div class="save-row">
+          <span class="saved" id="saved-msg" hidden>Saved</span>
+          <button class="btn primary" type="submit">Save</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- First run -->
+    <section class="view welcome" id="view-welcome" hidden>
+      <svg class="welcome-mark" viewBox="64 64 896 896" aria-hidden="true">
+        <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bgm)"/>
+        <g fill="#fff">
+          <rect x="262" y="442" width="76" height="140" rx="38"/>
+          <rect x="386" y="342" width="76" height="340" rx="38"/>
+          <rect x="510" y="262" width="76" height="500" rx="38"/>
+          <rect x="634" y="382" width="76" height="260" rx="38"/>
+        </g>
+        <circle cx="796" cy="512" r="40" fill="#FFB547"/>
+      </svg>
+      <h1>Remember every conversation.</h1>
+      <p class="lead">Neo listens, writes it down on this computer, and answers questions about it later.</p>
+      <ol class="steps">
+        <li><span><strong>Press Start recording</strong> before a call or a conversation.</span></li>
+        <li><span><strong>Neo transcribes as you go.</strong> The first time, it downloads a speech model.</span></li>
+        <li><span><strong>Ask anything later.</strong> “What did Ravi promise?”</span></li>
+      </ol>
+      <p class="fineprint">Recording other people may need their consent where you live.</p>
+    </section>
+  </main>
+
+  <script src="dev-mock.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

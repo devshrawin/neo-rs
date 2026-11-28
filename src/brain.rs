@@ -157,6 +157,16 @@ fn str_list(v: &Value) -> Vec<String> {
 /// Summarise every conversation that has been idle for `idle_minutes`.
 /// Returns how many conversations were looked at.
 pub fn summarize_pending(conn: &Connection, llm: &Llm, idle_minutes: i64) -> Result<usize> {
+    Ok(summarize_pending_report(conn, llm, idle_minutes)?.0)
+}
+
+/// Like [`summarize_pending`], also returning the last LLM error, if any.
+pub fn summarize_pending_report(
+    conn: &Connection,
+    llm: &Llm,
+    idle_minutes: i64,
+) -> Result<(usize, Option<String>)> {
+    let mut last_error = None;
     let cutoff = db::fmt_ts(Local::now().naive_local() - chrono::Duration::minutes(idle_minutes));
     let ids: Vec<i64> = conn
         .prepare(
@@ -200,10 +210,13 @@ pub fn summarize_pending(conn: &Connection, llm: &Llm, idle_minutes: i64) -> Res
                 )?;
                 println!("  #{id} {title}");
             }
-            Err(e) => eprintln!("  ! conversation {id}: {e:#}"),
+            Err(e) => {
+                eprintln!("  ! conversation {id}: {e:#}");
+                last_error = Some(format!("{e:#}"));
+            }
         }
     }
-    Ok(ids.len())
+    Ok((ids.len(), last_error))
 }
 
 // ---------------------------------------------------------------- daily digest
@@ -358,10 +371,27 @@ pub fn search(conn: &Connection, question: &str, limit: i64) -> Result<Vec<Hit>>
     Ok(hits)
 }
 
+/// A conversation used as context for an answer.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Source {
+    pub id: i64,
+    pub started_at: String,
+    pub title: String,
+}
+
 pub fn ask(conn: &Connection, llm: &Llm, question: &str) -> Result<String> {
+    Ok(ask_with_sources(conn, llm, question)?.0)
+}
+
+/// Answer a question and return the conversations the answer was drawn from.
+pub fn ask_with_sources(
+    conn: &Connection,
+    llm: &Llm,
+    question: &str,
+) -> Result<(String, Vec<Source>)> {
     let hits = search(conn, question, 40)?;
     if hits.is_empty() {
-        return Ok("Nothing in memory yet.".into());
+        return Ok(("Nothing in memory yet.".into(), vec![]));
     }
 
     // Up to 6 conversations, in order of best match.
@@ -374,6 +404,7 @@ pub fn ask(conn: &Connection, llm: &Llm, question: &str) -> Result<String> {
         .collect();
 
     let mut parts = Vec::new();
+    let mut sources = Vec::new();
     for cid in conv_ids {
         let head: Option<(Option<String>, Option<String>)> = conn
             .query_row(
@@ -383,17 +414,28 @@ pub fn ask(conn: &Connection, llm: &Llm, question: &str) -> Result<String> {
             )
             .optional()?;
         let (started, title) = head.unwrap_or((None, None));
-        let started = started
-            .map(|s| slice(&s, 0, 16).to_string())
-            .unwrap_or_else(|| "?".into());
+        let started = started.unwrap_or_default();
         let title = title.unwrap_or_else(|| "Untitled".into());
         parts.push(format!(
-            "--- {started} | {title} ---\n{}",
+            "--- {} | {title} ---\n{}",
+            if started.is_empty() {
+                "?"
+            } else {
+                slice(&started, 0, 16)
+            },
             transcript_for(conn, cid, 120)?
         ));
+        sources.push(Source {
+            id: cid,
+            started_at: started,
+            title,
+        });
     }
     if parts.is_empty() {
-        return Ok("Nothing in memory yet (transcripts are not grouped into conversations yet; run `neo process`).".into());
+        return Ok((
+            "Nothing in memory yet (transcripts are not grouped into conversations yet; run `neo process`).".into(),
+            vec![],
+        ));
     }
     let context = parts.join("\n\n");
     let context = truncate_chars(&context, 28000);
@@ -408,7 +450,10 @@ pub fn ask(conn: &Connection, llm: &Llm, question: &str) -> Result<String> {
              the answer, say so plainly rather than guessing."},
         {"role": "user", "content": format!("Transcripts:\n\n{context}\n\nQuestion: {question}")},
     ]))?;
-    Ok(THINK_RE.replace_all(&answer, "").trim().to_string())
+    Ok((
+        THINK_RE.replace_all(&answer, "").trim().to_string(),
+        sources,
+    ))
 }
 
 #[cfg(test)]

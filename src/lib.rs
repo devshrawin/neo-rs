@@ -4,6 +4,7 @@
 //! machine with Whisper, stores them in SQLite with full-text search, and
 //! answers questions about them with an LLM.
 
+pub mod api;
 pub mod brain;
 pub mod config;
 pub mod db;

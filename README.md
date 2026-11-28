@@ -1,4 +1,4 @@
-# Neo (Rust)
+# Neo
 
 Local conversation memory in a single executable. Neo records your meetings and
 in-person conversations, transcribes them on your own machine, and answers
@@ -9,7 +9,29 @@ No Python, no venv, no audio leaving your machine.
 This is a rewrite of the Python version ([MinorityReport](https://github.com/devshrawin/MinorityReport)).
 It uses the same database layout, so an existing `neo.db` keeps working.
 
-## Get it
+## Desktop app
+
+The app has a menu-bar (tray) icon to start and stop recording, a timeline of
+your conversations by day with summaries, action items and transcripts, an
+**Ask** box (⌘K / Ctrl+K), a daily brief, and settings for the AI model and
+speech recognition. Closing the window keeps Neo running in the menu bar.
+
+Download it from the build artifacts or a release (`.dmg` for Mac, installer
+`.exe` for Windows), or build it:
+
+```bash
+cargo install tauri-cli --version "^2" --locked
+cd app && cargo tauri build      # -> target/release/bundle/
+```
+
+To work on the interface in a normal browser with sample data:
+
+```bash
+cd app/ui && python3 -m http.server 5174    # open http://127.0.0.1:5174
+```
+
+## Command line
+
 
 Download `neo.exe` from the build artifacts or a release, or build it:
 
@@ -141,7 +163,9 @@ cargo clippy --all-targets
 
 | File | Role |
 |---|---|
+| `app/` | Desktop app (Tauri): `src/main.rs` backend, `ui/` interface |
 | `src/main.rs` | CLI |
+| `src/api.rs` | Queries for the app |
 | `src/record.rs` | Audio capture, resampling, `probe` and `devices` |
 | `src/transcribe.rs` | Whisper transcription and conversation grouping |
 | `src/brain.rs` | LLM calls, summaries, digest, search and ask |

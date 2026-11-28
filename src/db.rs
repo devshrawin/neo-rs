@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::NaiveDateTime;
-use rusqlite::Connection;
+pub use rusqlite::Connection;
 
 pub const SCHEMA: &str = r#"
 PRAGMA journal_mode=WAL;

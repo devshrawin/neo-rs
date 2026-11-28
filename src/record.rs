@@ -43,6 +43,12 @@ impl Capture {
         std::mem::take(&mut *self.buf.lock().unwrap())
     }
 
+    /// RMS of the most recent `n` samples, without consuming them.
+    pub fn recent_level(&self, n: usize) -> f32 {
+        let b = self.buf.lock().unwrap();
+        level(&b[b.len().saturating_sub(n)..]).0
+    }
+
     pub fn error(&self) -> Option<String> {
         self.error.lock().unwrap().clone()
     }
@@ -192,7 +198,12 @@ pub fn open_for_mode(mode: &str) -> Result<Vec<Capture>> {
     );
     let mut caps = vec![mic];
 
-    if mode == "meeting" {
+    if mode == "meeting" && !cfg!(windows) {
+        println!(
+            "! System audio can only be recorded on Windows. Recording the mic only \
+             (on a laptop without headphones it also picks up the other side of the call)."
+        );
+    } else if mode == "meeting" {
         match host.default_output_device() {
             None => println!("! No output device for system-audio loopback — recording mic only."),
             Some(out) => match open_capture(&out, true, "system") {
@@ -216,11 +227,43 @@ pub fn open_for_mode(mode: &str) -> Result<Vec<Capture>> {
     Ok(caps)
 }
 
-/// Record until `stop` is set, writing a chunk per source every 60 seconds.
+/// What the recorder reports while it runs.
+pub enum RecordEvent<'a> {
+    /// Streams are open. `(label, device name)` per source.
+    Started(&'a [(String, String)]),
+    /// Loudness of the last ~quarter second, 0..1 RMS.
+    Level(&'a str, f32),
+    ChunkSaved(&'a str, &'a Path),
+    Warning(String),
+}
+
+/// Record until `stop` is set, printing progress. Used by the CLI.
 pub fn record(db_path: &Path, audio_dir: &Path, mode: &str, stop: &AtomicBool) -> Result<()> {
+    record_with(db_path, audio_dir, mode, stop, &|ev| match ev {
+        RecordEvent::Started(_) => println!("Recording. Ctrl+C to stop.\n"),
+        RecordEvent::Warning(w) => eprintln!("! {w}"),
+        _ => {}
+    })?;
+    println!("\nStopped.");
+    Ok(())
+}
+
+/// Record until `stop` is set, writing a chunk per source every 60 seconds and
+/// reporting progress through `on_event`.
+pub fn record_with(
+    db_path: &Path,
+    audio_dir: &Path,
+    mode: &str,
+    stop: &AtomicBool,
+    on_event: &dyn Fn(RecordEvent),
+) -> Result<()> {
     db::connect(db_path)?;
     let caps = open_for_mode(mode)?;
-    println!("Recording. Ctrl+C to stop.\n");
+    let names: Vec<(String, String)> = caps
+        .iter()
+        .map(|c| (c.label.clone(), c.device_name.clone()))
+        .collect();
+    on_event(RecordEvent::Started(&names));
 
     let mut started: Vec<(Instant, NaiveDateTime)> = caps
         .iter()
@@ -234,25 +277,46 @@ pub fn record(db_path: &Path, audio_dir: &Path, mode: &str, stop: &AtomicBool) -
             if let Some(e) = c.error()
                 && !reported[i]
             {
-                eprintln!("! [{}] stream error: {e}", c.label);
+                on_event(RecordEvent::Warning(format!(
+                    "[{}] stream error: {e}",
+                    c.label
+                )));
                 reported[i] = true;
             }
+            on_event(RecordEvent::Level(
+                &c.label,
+                c.recent_level(c.rate as usize / 4),
+            ));
             if started[i].0.elapsed() >= Duration::from_secs(CHUNK_SECONDS) {
                 let raw = c.take();
                 let at = started[i].1;
                 started[i] = (Instant::now(), Local::now().naive_local());
-                if let Err(e) = save_chunk(db_path, audio_dir, &raw, c.rate, &c.label, mode, at) {
-                    eprintln!("! [{}] could not save chunk: {e:#}", c.label);
+                if raw.len() < c.rate as usize {
+                    // A stream that delivers (almost) nothing: don't queue empty files.
+                    if !reported[i] {
+                        on_event(RecordEvent::Warning(format!(
+                            "[{}] no audio is arriving from {}",
+                            c.label, c.device_name
+                        )));
+                        reported[i] = true;
+                    }
+                    continue;
+                }
+                match save_chunk(db_path, audio_dir, &raw, c.rate, &c.label, mode, at) {
+                    Ok(p) => on_event(RecordEvent::ChunkSaved(&c.label, &p)),
+                    Err(e) => on_event(RecordEvent::Warning(format!(
+                        "[{}] could not save chunk: {e:#}",
+                        c.label
+                    ))),
                 }
             }
         }
     }
 
-    println!("\nStopping...");
     for (i, c) in caps.iter().enumerate() {
         let raw = c.take();
         if raw.len() > c.rate as usize {
-            save_chunk(
+            let p = save_chunk(
                 db_path,
                 audio_dir,
                 &raw,
@@ -261,6 +325,7 @@ pub fn record(db_path: &Path, audio_dir: &Path, mode: &str, stop: &AtomicBool) -
                 mode,
                 started[i].1,
             )?;
+            on_event(RecordEvent::ChunkSaved(&c.label, &p));
         }
     }
     Ok(())

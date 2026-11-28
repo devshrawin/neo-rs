@@ -12,7 +12,9 @@
 //! With a hosted backend your transcript text leaves the machine. Audio never does.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -25,13 +27,6 @@ pub struct Config {
     /// A conversation is summarised once it has been idle this long.
     pub idle_minutes: i64,
     pub data_dir: PathBuf,
-}
-
-fn var(name: &str, default: &str) -> String {
-    env::var(name)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 /// Where Neo keeps its database, audio chunks and models.
@@ -54,18 +49,70 @@ pub fn default_data_dir() -> PathBuf {
     home.join(".neo")
 }
 
+/// Settings saved from the app in `<data dir>/settings.json`. Every field is
+/// optional; environment variables still win over the file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whisper_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whisper_language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_minutes: Option<i64>,
+}
+
+impl Settings {
+    pub fn path(data_dir: &Path) -> PathBuf {
+        data_dir.join("settings.json")
+    }
+
+    pub fn load(data_dir: &Path) -> Settings {
+        std::fs::read_to_string(Self::path(data_dir))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(data_dir)?;
+        let json = serde_json::to_string_pretty(self).expect("settings serialise");
+        std::fs::write(Self::path(data_dir), json)
+    }
+}
+
+/// Environment variable if set, else saved setting, else default.
+fn pick(env_name: &str, saved: &Option<String>, default: &str) -> String {
+    env::var(env_name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| saved.clone().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| default.to_string())
+}
+
 impl Config {
+    /// Defaults, overlaid with `settings.json`, overlaid with environment variables.
     pub fn from_env() -> Self {
+        let data_dir = default_data_dir();
+        let s = Settings::load(&data_dir);
+        let language = pick("NEO_WHISPER_LANGUAGE", &s.whisper_language, "");
         Config {
-            llm_base: var("NEO_LLM_BASE", "http://localhost:11434/v1"),
-            llm_model: var("NEO_LLM_MODEL", "qwen2.5:3b-instruct"),
-            llm_key: var("NEO_LLM_KEY", "ollama"),
-            whisper_model: var("NEO_WHISPER_MODEL", "small"),
-            whisper_language: env::var("NEO_WHISPER_LANGUAGE")
+            llm_base: pick("NEO_LLM_BASE", &s.llm_base, "http://localhost:11434/v1"),
+            llm_model: pick("NEO_LLM_MODEL", &s.llm_model, "qwen2.5:3b-instruct"),
+            llm_key: pick("NEO_LLM_KEY", &s.llm_key, "ollama"),
+            whisper_model: pick("NEO_WHISPER_MODEL", &s.whisper_model, "small"),
+            whisper_language: Some(language).filter(|l| !l.is_empty() && l != "auto"),
+            idle_minutes: env::var("NEO_IDLE_MINUTES")
                 .ok()
-                .filter(|v| !v.is_empty()),
-            idle_minutes: var("NEO_IDLE_MINUTES", "5").parse().unwrap_or(5),
-            data_dir: default_data_dir(),
+                .and_then(|v| v.parse().ok())
+                .or(s.idle_minutes)
+                .unwrap_or(5),
+            data_dir,
         }
     }
 

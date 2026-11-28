@@ -3,3 +3,4 @@
 *.bin
 *.bin.part
 neo.db*
+/app/gen

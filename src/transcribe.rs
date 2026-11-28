@@ -38,10 +38,19 @@ pub struct Segment {
 
 impl Transcriber {
     pub fn load(model: &Path, vad_model: &Path, language: Option<String>) -> Result<Self> {
-        eprintln!("Loading Whisper model {} (CPU)...", model.display());
+        eprintln!(
+            "Loading Whisper model {} ({})...",
+            model.display(),
+            if cfg!(target_os = "macos") {
+                "GPU"
+            } else {
+                "CPU"
+            }
+        );
         whisper_rs::install_logging_hooks();
         let mut params = WhisperContextParameters::default();
-        params.use_gpu(false);
+        // Metal on macOS; CPU elsewhere (no GPU build on Windows/Linux).
+        params.use_gpu(cfg!(target_os = "macos"));
         let ctx = WhisperContext::new_with_params(model, params)
             .with_context(|| format!("loading {}", model.display()))?;
         let threads = std::thread::available_parallelism()
@@ -161,6 +170,11 @@ fn transcribe_chunk(
     }
     let base = db::parse_ts(&row.started_at)?;
     let samples = read_wav_16k_mono(path)?;
+    if samples.len() < 8000 {
+        // Under half a second: nothing to transcribe.
+        conn.execute("UPDATE chunks SET status='done' WHERE id=?1", [row.id])?;
+        return Ok(0);
+    }
     let segments = t.transcribe(&samples)?;
     let speaker = speaker_for(&row.source);
 

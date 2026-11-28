@@ -15,6 +15,22 @@ const VAD_FILE: &str = "ggml-silero-v5.1.2.bin";
 /// Resolve a Whisper model. `name` is either a path to a `.bin` file or a
 /// whisper.cpp model name such as `tiny`, `base`, `small`, `small-q8_0`, `medium`.
 pub fn whisper_model(models_dir: &Path, name: &str) -> Result<PathBuf> {
+    whisper_model_with(models_dir, name, &|_, _, _| {})
+}
+
+/// Download progress: file name, bytes done, total bytes if known.
+pub type Progress<'a> = &'a dyn Fn(&str, u64, Option<u64>);
+
+/// Path of the model file if it is already downloaded, without fetching it.
+pub fn whisper_model_file(models_dir: &Path, name: &str) -> PathBuf {
+    let as_path = Path::new(name);
+    if as_path.extension().is_some_and(|e| e == "bin") {
+        return as_path.to_path_buf();
+    }
+    models_dir.join(format!("ggml-{name}.bin"))
+}
+
+pub fn whisper_model_with(models_dir: &Path, name: &str, progress: Progress) -> Result<PathBuf> {
     let as_path = Path::new(name);
     if as_path.extension().is_some_and(|e| e == "bin") {
         if as_path.exists() {
@@ -24,17 +40,21 @@ pub fn whisper_model(models_dir: &Path, name: &str) -> Result<PathBuf> {
     }
     let file = format!("ggml-{name}.bin");
     let dest = models_dir.join(&file);
-    ensure(&dest, &format!("{WHISPER_BASE_URL}/{file}"))?;
+    ensure(&dest, &format!("{WHISPER_BASE_URL}/{file}"), progress)?;
     Ok(dest)
 }
 
 pub fn vad_model(models_dir: &Path) -> Result<PathBuf> {
+    vad_model_with(models_dir, &|_, _, _| {})
+}
+
+pub fn vad_model_with(models_dir: &Path, progress: Progress) -> Result<PathBuf> {
     let dest = models_dir.join(VAD_FILE);
-    ensure(&dest, VAD_URL)?;
+    ensure(&dest, VAD_URL, progress)?;
     Ok(dest)
 }
 
-fn ensure(dest: &Path, url: &str) -> Result<()> {
+fn ensure(dest: &Path, url: &str, progress: Progress) -> Result<()> {
     if dest.exists() {
         return Ok(());
     }
@@ -67,6 +87,7 @@ fn ensure(dest: &Path, url: &str) -> Result<()> {
         }
         out.write_all(&buf[..n])?;
         done += n as u64;
+        progress(&name, done, total);
         if let Some(t) = total.filter(|t| *t > 20_000_000) {
             let pct = done * 100 / t;
             if pct / 10 != last_pct / 10 {

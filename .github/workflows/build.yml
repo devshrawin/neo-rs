@@ -1,0 +1,70 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            exe: neo.exe
+          - os: macos-latest
+            exe: neo
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # whisper-rs generates its bindings with libclang; the Windows runner ships LLVM here.
+      - name: Point bindgen at LLVM (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Smoke test the binary
+        shell: bash
+        run: |
+          ./target/release/${{ matrix.exe }} --version
+          NEO_DATA_DIR="$RUNNER_TEMP/neo-data" ./target/release/${{ matrix.exe }} status
+          NEO_DATA_DIR="$RUNNER_TEMP/neo-data" ./target/release/${{ matrix.exe }} devices || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neo-${{ runner.os }}
+          path: target/release/${{ matrix.exe }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Rename
+        run: |
+          mv neo-Windows/neo.exe neo-windows-x64.exe
+          mv neo-macOS/neo neo-macos-arm64
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            neo-windows-x64.exe
+            neo-macos-arm64

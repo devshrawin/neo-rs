@@ -1,0 +1,5 @@
+/target
+*.wav
+*.bin
+*.bin.part
+neo.db*
